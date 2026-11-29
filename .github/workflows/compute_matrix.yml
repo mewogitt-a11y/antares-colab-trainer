@@ -1,0 +1,61 @@
+name: Sovereign Matrix Compute Swarm
+on:
+  workflow_dispatch:
+    inputs:
+      task_script:
+        description: Base64-encoded Python script to execute per shard
+        required: true
+      task_id:
+        description: Task identifier for result tracking
+        required: true
+        default: matrix-001
+      shard_list:
+        description: JSON array of shard indices
+        required: true
+        default: "[0, 1, 2, 3]"
+      runner_os:
+        description: Runner OS image
+        required: true
+        default: "ubuntu-latest"
+        type: choice
+        options:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - windows-latest
+
+jobs:
+  compute:
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJson(inputs.shard_list) }}
+    runs-on: ${{ inputs.runner_os }}
+    timeout-minutes: 350
+    steps:
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Execute Shard Task
+        shell: bash
+        env:
+          TASK_SCRIPT: ${{ github.event.inputs.task_script }}
+          TASK_ID: ${{ github.event.inputs.task_id }}
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_LIST: ${{ github.event.inputs.shard_list }}
+          RUNNER_OS: ${{ github.event.inputs.runner_os }}
+        run: |
+          echo "$TASK_SCRIPT" | base64 -d > task.py
+          python task.py 2>&1 | tee "output_shard_${SHARD_INDEX}.log"
+
+      - name: Upload Shard Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ github.event.inputs.task_id }}-shard-${{ matrix.shard }}
+          path: |
+            output_shard_*.log
+            results/
+          retention-days: 7
